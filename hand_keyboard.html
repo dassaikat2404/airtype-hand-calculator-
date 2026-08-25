@@ -1,0 +1,652 @@
+<!DOCTYPE html>
+<!-- saved from url=(0054)file:///C:/Users/dassa/Downloads/hand_keyboard_11.html -->
+<html lang="en"><head><meta http-equiv="Content-Type" content="text/html; charset=UTF-8">
+
+<title>AirType — Floating Hand-Tracked Keyboard</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<style>
+  :root{
+    --glass: rgba(255,255,255,0.10);
+    --glass-border: rgba(255,255,255,0.28);
+    --key-glow: rgba(120,200,255,0.55);
+    --accent: #7CE0FF;
+    --accent-2: #B48CFF;
+    --text: #F3F8FF;
+    --dim: rgba(243,248,255,0.55);
+  }
+  *{ box-sizing:border-box; }
+  html,body{
+    margin:0; padding:0; width:100%; height:100%;
+    background:#05070c;
+    font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+    overflow:hidden;
+  }
+
+  #scene{ position:fixed; inset:0; }
+
+  video#cam{
+    position:fixed; inset:0; width:100%; height:100%;
+    object-fit:cover;
+    transform: scaleX(-1);
+    filter: saturate(1.05) brightness(0.85);
+  }
+
+  canvas#skeleton{
+    position:fixed; inset:0; width:100%; height:100%;
+    transform: scaleX(-1);
+    pointer-events:none;
+  }
+
+  /* subtle vignette so the keyboard glass reads clearly over any background */
+  #vignette{
+    position:fixed; inset:0; pointer-events:none;
+    background: radial-gradient(ellipse at 50% 40%, rgba(5,7,12,0.05) 0%, rgba(5,7,12,0.55) 78%, rgba(5,7,12,0.85) 100%);
+  }
+
+  #status{
+    position:fixed; top:18px; left:50%; transform:translateX(-50%);
+    display:flex; align-items:center; gap:10px;
+    padding:10px 20px; border-radius:999px;
+    background: var(--glass); border:1px solid var(--glass-border);
+    backdrop-filter: blur(14px);
+    color:var(--text); font-size:14px; letter-spacing:0.02em;
+    z-index:50;
+  }
+  #status .dot{ width:9px; height:9px; border-radius:50%; background:#ff5f5f; box-shadow:0 0 10px #ff5f5f; transition:.3s;}
+  #status.live .dot{ background:#63f29a; box-shadow:0 0 10px #63f29a;}
+  #status .quality{ color:var(--dim); font-size:12px; border-left:1px solid rgba(255,255,255,0.2); padding-left:10px; margin-left:2px; }
+
+  /* ===== Typed text display — large & clear ===== */
+  #screen{
+    position:fixed; top:78px; left:50%; transform:translateX(-50%);
+    width:min(880px, 92vw); min-height:120px;
+    padding:26px 32px;
+    border-radius:26px;
+    background: rgba(8,12,20,0.42);
+    border:1px solid var(--glass-border);
+    backdrop-filter: blur(18px) saturate(1.2);
+    box-shadow: 0 20px 60px rgba(0,0,0,0.45), inset 0 1px 0 rgba(255,255,255,0.08);
+    z-index:40;
+  }
+  #screen .label{
+    font-size:11px; letter-spacing:0.18em; text-transform:uppercase;
+    color:var(--dim); margin-bottom:8px; font-weight:600;
+  }
+  #screenText{
+    font-size: 34px; line-height:1.35; color:var(--text);
+    font-weight:600; word-wrap:break-word; min-height:46px;
+    text-shadow: 0 2px 18px rgba(124,224,255,0.25);
+  }
+  #screenText .cursor{
+    display:inline-block; width:3px; height:1em; background:var(--accent);
+    margin-left:2px; vertical-align:-0.15em;
+    animation: blink 1s steps(1) infinite;
+    box-shadow:0 0 8px var(--accent);
+  }
+  @keyframes blink{ 50%{ opacity:0; } }
+
+  /* ===== Floating calculator (compact, easier for the tracker to keep in view) ===== */
+  #keyboard{
+    position:fixed; left:50%; bottom:26px; transform:translateX(-50%);
+    width:min(360px, 82vw);
+    padding:14px 14px 16px;
+    border-radius:22px;
+    background: var(--glass);
+    border:1px solid var(--glass-border);
+    backdrop-filter: blur(22px) saturate(1.3);
+    box-shadow: 0 30px 80px rgba(0,0,0,0.55), inset 0 1px 0 rgba(255,255,255,0.15);
+    z-index:30;
+    user-select:none;
+  }
+  .row{ display:flex; justify-content:center; gap:8px; margin-bottom:8px; }
+  .row:last-child{ margin-bottom:0; }
+
+  .key{
+    position:relative;
+    flex:1;
+    min-width:0;
+    height:46px;
+    display:flex; align-items:center; justify-content:center;
+    border-radius:13px;
+    background: rgba(255,255,255,0.06);
+    border:1px solid rgba(255,255,255,0.16);
+    color:var(--text);
+    font-size:16px; font-weight:600;
+    transition: transform .08s ease, background .12s ease, box-shadow .12s ease;
+    box-shadow: inset 0 1px 0 rgba(255,255,255,0.12), 0 4px 10px rgba(0,0,0,0.25);
+  }
+  .key.wide{ flex:1.8; }
+  .key.space{ flex:6; }
+  .key .sub{ position:absolute; bottom:6px; font-size:10px; color:var(--dim); font-weight:500; letter-spacing:.05em; }
+
+  .key.hover{
+    background: rgba(124,224,255,0.22);
+    border-color: var(--accent);
+    transform: translateY(-3px) scale(1.04);
+    box-shadow: 0 0 24px var(--key-glow), inset 0 1px 0 rgba(255,255,255,0.3);
+  }
+  .key.pressed{
+    background: linear-gradient(135deg, var(--accent), var(--accent-2));
+    color:#08131c;
+    transform: translateY(1px) scale(0.97);
+    box-shadow: 0 0 30px var(--key-glow);
+  }
+  .key.active-shift{
+    background: rgba(180,140,255,0.25);
+    border-color: var(--accent-2);
+  }
+
+  /* progress ring shown while hovering (dwell not required, used for pinch feedback) */
+  .key .ring{
+    position:absolute; inset:-1px; border-radius:16px;
+    border:2px solid var(--accent);
+    opacity:0; transform:scale(1.15);
+    transition: opacity .1s ease;
+  }
+  .key.pressed .ring{ opacity:1; transform:scale(1); }
+
+  /* ===== Hand cursor ===== */
+  #cursor{
+    position:fixed; width:34px; height:34px; border-radius:50%;
+    left:0; top:0; z-index:60; pointer-events:none;
+    transform:translate(-50%,-50%);
+    border:2.5px solid var(--accent);
+    box-shadow:0 0 18px var(--key-glow), 0 0 4px #fff;
+    transition: width .12s, height .12s, background .12s, border-color .12s;
+    display:none;
+  }
+  #cursor.pinch{
+    background: var(--accent);
+    width:22px; height:22px;
+    border-color:#fff;
+  }
+  #cursor .ripple{
+    position:absolute; inset:-14px; border-radius:50%;
+    border:2px solid var(--accent); opacity:0;
+  }
+  #cursor.fire .ripple{
+    animation: ripple .45s ease-out;
+  }
+  @keyframes ripple{
+    from{ opacity:0.9; transform:scale(0.4);}
+    to{ opacity:0; transform:scale(1.6);}
+  }
+
+  #hint{
+    position:fixed; bottom:180px; left:50%; transform:translateX(-50%);
+    color:var(--dim); font-size:13px; letter-spacing:.03em;
+    z-index:40; text-align:center; max-width:520px;
+    background:rgba(8,12,20,0.35); padding:8px 16px; border-radius:999px;
+    border:1px solid rgba(255,255,255,0.1); backdrop-filter: blur(10px);
+  }
+
+  #loading{
+    position:fixed; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center;
+    gap:16px; color:var(--text); z-index:100; background:#05070c; text-align:center; padding:20px;
+  }
+  #loading .spinner{
+    width:46px; height:46px; border-radius:50%;
+    border:3px solid rgba(124,224,255,0.2); border-top-color:var(--accent);
+    animation: spin 0.9s linear infinite;
+  }
+  @keyframes spin{ to{ transform:rotate(360deg); } }
+  #loading p{ margin:0; color:var(--dim); font-size:14px; max-width:380px; }
+  #loading .err{ color:#ff8a8a; font-size:13px; max-width:420px; }
+
+  #toolbar{
+    position:fixed; top:18px; right:18px; z-index:50; display:flex; align-items:center; gap:8px;
+  }
+  #toolbar button{
+    background: var(--glass); border:1px solid var(--glass-border); color:var(--text);
+    padding:9px 14px; border-radius:12px; font-size:13px; cursor:pointer;
+    backdrop-filter: blur(14px); font-weight:600;
+  }
+  #toolbar button:hover{ background:rgba(255,255,255,0.18); }
+
+  #sensWrap{
+    display:flex; align-items:center; gap:8px;
+    background: var(--glass); border:1px solid var(--glass-border);
+    padding:8px 14px; border-radius:12px; backdrop-filter: blur(14px);
+    color:var(--text); font-size:12px;
+  }
+  #sensWrap input[type=range]{ width:90px; accent-color: var(--accent); }
+
+  /* ===== Pinch gauge ===== */
+  #pinchGauge{
+    position:fixed; left:50%; transform:translateX(-50%); bottom:120px;
+    width:min(300px, 80vw); z-index:45;
+    background: rgba(8,12,20,0.4); border:1px solid var(--glass-border);
+    border-radius:999px; padding:8px 14px; backdrop-filter: blur(14px);
+    display:flex; align-items:center; gap:10px;
+  }
+  #pinchGauge .barTrack{
+    flex:1; height:8px; border-radius:999px; background:rgba(255,255,255,0.12);
+    position:relative; overflow:hidden;
+  }
+  #pinchGauge .barFill{
+    position:absolute; left:0; top:0; bottom:0; width:0%;
+    background: linear-gradient(90deg, #ff5f5f, var(--accent));
+    border-radius:999px; transition: width .05s linear;
+  }
+  #pinchGauge .zone{
+    position:absolute; top:-2px; bottom:-2px; width:2px; background:#fff; opacity:.6;
+  }
+  #pinchGauge .lbl{ font-size:11px; color:var(--dim); white-space:nowrap; }
+
+  @media (max-width: 700px){
+    .key{ height:40px; font-size:14px; border-radius:11px; }
+    #screenText{ font-size:24px; }
+    #hint{ bottom:150px; font-size:11px; }
+    #keyboard{ width:88vw; }
+  }
+</style>
+</head>
+<body>
+
+<div id="scene">
+  <video id="cam" autoplay="" playsinline="" muted=""></video>
+  <canvas id="skeleton" width="1536" height="730"></canvas>
+  <div id="vignette"></div>
+</div>
+
+<div id="loading" style="display: none;">
+  <div class="spinner"></div>
+  <p id="loadingText">Requesting camera access…</p>
+</div>
+
+<div id="status" class="live"><span class="dot"></span><span id="statusText">Hand tracking live</span><span class="quality" id="qualityText">No hand detected · 30 fps</span></div>
+
+<div id="toolbar">
+  <div id="sensWrap">
+    <span class="lbl">Sensitivity</span>
+    <input type="range" id="sensSlider" min="0" max="100" value="70">
+  </div>
+  <button id="clearBtn" title="Clear text">Clear</button>
+  <button id="calBtn" title="Recenter tracking area">Recenter</button>
+</div>
+
+<div id="screen">
+  <div class="label">Calculator</div>
+  <div id="screenText">0<span class="cursor"></span></div>
+</div>
+
+<div id="pinchGauge">
+  <span class="lbl">Pinch</span>
+  <div class="barTrack"><div class="barFill" id="pinchFill" style="width: 100%;"></div><div class="zone" id="pinchZone" style="left: 49.1429%;"></div></div>
+  <span class="lbl" id="pinchState">no hand</span>
+</div>
+
+<div id="keyboard"><div class="row"><div class="key" data-key="C"><span>C</span><div class="ring"></div></div><div class="key" data-key="⌫"><span>⌫</span><div class="ring"></div></div><div class="key" data-key="%"><span>%</span><div class="ring"></div></div><div class="key" data-key="÷"><span>÷</span><div class="ring"></div></div></div><div class="row"><div class="key" data-key="7"><span>7</span><div class="ring"></div></div><div class="key" data-key="8"><span>8</span><div class="ring"></div></div><div class="key" data-key="9"><span>9</span><div class="ring"></div></div><div class="key" data-key="×"><span>×</span><div class="ring"></div></div></div><div class="row"><div class="key" data-key="4"><span>4</span><div class="ring"></div></div><div class="key" data-key="5"><span>5</span><div class="ring"></div></div><div class="key" data-key="6"><span>6</span><div class="ring"></div></div><div class="key" data-key="−"><span>−</span><div class="ring"></div></div></div><div class="row"><div class="key" data-key="1"><span>1</span><div class="ring"></div></div><div class="key" data-key="2"><span>2</span><div class="ring"></div></div><div class="key" data-key="3"><span>3</span><div class="ring"></div></div><div class="key" data-key="+"><span>+</span><div class="ring"></div></div></div><div class="row"><div class="key space" data-key="0"><span>0</span><div class="ring"></div></div><div class="key" data-key="."><span>.</span><div class="ring"></div></div><div class="key wide" data-key="="><span>=</span><div class="ring"></div></div></div></div>
+<div id="cursor" style="display: block; left: 674.116px; top: 621.336px;"><div class="ripple"></div></div>
+
+<script type="module">
+import { HandLandmarker, FilesetResolver } from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14";
+
+// ---------- Calculator layout ----------
+// Same 5-row shape, same key size/font as the original keyboard.
+const rows = [
+  ["C","⌫","%","÷"],
+  ["7","8","9","×"],
+  ["4","5","6","−"],
+  ["1","2","3","+"],
+  ["0",".","="]
+];
+
+const keyboardEl = document.getElementById("keyboard");
+const screenText = document.getElementById("screenText");
+let expr = "";        // what's shown / being built, e.g. "12+7"
+let justEvaluated = false;
+
+function buildKeyboard(){
+  keyboardEl.innerHTML = "";
+  rows.forEach(rowKeys => {
+    const row = document.createElement("div");
+    row.className = "row";
+    rowKeys.forEach(k => {
+      const key = document.createElement("div");
+      key.className = "key";
+      key.dataset.key = k;
+      if (k === "0") key.classList.add("space");   // widen 0, mirrors old spacebar
+      if (k === "=") key.classList.add("wide");
+
+      const label = document.createElement("span");
+      label.textContent = k;
+      key.appendChild(label);
+
+      const ring = document.createElement("div");
+      ring.className = "ring";
+      key.appendChild(ring);
+
+      row.appendChild(key);
+    });
+    keyboardEl.appendChild(row);
+  });
+}
+buildKeyboard();
+
+function renderText(){
+  const safe = (expr || "0").replace(/&/g,"&amp;").replace(/</g,"&lt;");
+  screenText.innerHTML = safe + '<span class="cursor"></span>';
+}
+
+function evaluate(){
+  // Convert display symbols to real operators, allow only safe characters.
+  const safeExpr = expr.replace(/×/g,"*").replace(/÷/g,"/").replace(/−/g,"-");
+  if (!/^[0-9+\-*/.%() ]*$/.test(safeExpr) || safeExpr.trim() === ""){
+    expr = "Error";
+    return;
+  }
+  try{
+    // eslint-disable-next-line no-new-func
+    const result = Function('"use strict"; return (' + safeExpr + ")")();
+    if (typeof result !== "number" || !isFinite(result)){
+      expr = "Error";
+    } else {
+      expr = String(Math.round(result * 1e10) / 1e10);
+    }
+  }catch(e){
+    expr = "Error";
+  }
+}
+
+function pressKey(k){
+  if (k === "C"){ expr = ""; justEvaluated = false; renderText(); return; }
+  if (k === "⌫"){
+    if (expr === "Error") expr = "";
+    else expr = expr.slice(0,-1);
+    renderText();
+    return;
+  }
+  if (k === "="){
+    evaluate();
+    justEvaluated = true;
+    renderText();
+    return;
+  }
+
+  const isOperator = ["+","−","×","÷","%"].includes(k);
+
+  if (expr === "Error"){ expr = ""; }
+
+  // Start fresh after "=" unless continuing with an operator on the result
+  if (justEvaluated){
+    if (!isOperator) expr = "";
+    justEvaluated = false;
+  }
+
+  if (isOperator){
+    if (expr === "" && k !== "−") return;      // no leading operator (allow leading minus)
+    const last = expr.slice(-1);
+    if (["+","−","×","÷","%"].includes(last)) expr = expr.slice(0,-1) + k;
+    else expr += k;
+    renderText();
+    return;
+  }
+
+  if (k === "."){
+    // prevent multiple decimals in the current number segment
+    const segment = expr.split(/[+\-×÷%]/).pop();
+    if (segment.includes(".")) return;
+    expr += expr === "" ? "0." : ".";
+    renderText();
+    return;
+  }
+
+  // digit
+  expr += k;
+  renderText();
+}
+document.getElementById("clearBtn").onclick = () => { expr = ""; justEvaluated = false; renderText(); };
+
+// ---------- Camera + hand tracking ----------
+const video = document.getElementById("cam");
+const cursor = document.getElementById("cursor");
+const statusEl = document.getElementById("status");
+const statusText = document.getElementById("statusText");
+const qualityText = document.getElementById("qualityText");
+const loading = document.getElementById("loading");
+const loadingText = document.getElementById("loadingText");
+const skeletonCanvas = document.getElementById("skeleton");
+const skCtx = skeletonCanvas.getContext("2d");
+
+let handLandmarker = null;
+let lastVideoTime = -1;
+let pinching = false;
+let hoveredKey = null;
+
+const PINCH_ON = 0.055;   // normalized distance thresholds (relative to hand size)
+const PINCH_OFF = 0.075;
+let pinchOnThresh = PINCH_ON;
+let pinchOffThresh = PINCH_OFF;
+let smoothedPinchDist = 0.15;
+
+// Sensitivity slider: higher sensitivity = larger thresholds = easier to trigger a pinch
+const sensSlider = document.getElementById("sensSlider");
+const pinchFill = document.getElementById("pinchFill");
+const pinchZone = document.getElementById("pinchZone");
+const pinchState = document.getElementById("pinchState");
+
+function applySensitivity(){
+  const s = Number(sensSlider.value) / 100;         // 0..1
+  // Softer by default: a light, partial pinch is enough — fingers don't
+  // need to fully touch. Higher sensitivity = larger gap still counts.
+  pinchOnThresh  = 0.05 + s * 0.20;                  // ~0.05 .. 0.25
+  pinchOffThresh = pinchOnThresh + 0.03;
+  pinchZone.style.left = `${Math.min(100, (pinchOnThresh/0.35)*100)}%`;
+}
+sensSlider.addEventListener("input", applySensitivity);
+applySensitivity();
+
+// --- One-Euro filter: cuts jitter at rest, stays responsive on fast moves ---
+class OneEuro{
+  constructor(minCutoff=1.2, beta=0.4, dCutoff=1.0){
+    this.minCutoff=minCutoff; this.beta=beta; this.dCutoff=dCutoff;
+    this.xPrev=null; this.dxPrev=0; this.tPrev=null;
+  }
+  alpha(cutoff, dt){
+    const tau = 1/(2*Math.PI*cutoff);
+    return 1/(1+tau/dt);
+  }
+  filter(x, t){
+    if (this.tPrev===null){ this.tPrev=t; this.xPrev=x; return x; }
+    const dt = Math.max((t-this.tPrev)/1000, 1/120);
+    this.tPrev = t;
+    const dx = (x - this.xPrev)/dt;
+    const aD = this.alpha(this.dCutoff, dt);
+    const dxHat = aD*dx + (1-aD)*this.dxPrev;
+    const cutoff = this.minCutoff + this.beta*Math.abs(dxHat);
+    const a = this.alpha(cutoff, dt);
+    const xHat = a*x + (1-a)*this.xPrev;
+    this.xPrev = xHat; this.dxPrev = dxHat;
+    return xHat;
+  }
+}
+const filterX = new OneEuro(1.4, 0.6);
+const filterY = new OneEuro(1.4, 0.6);
+let smoothX = window.innerWidth/2, smoothY = window.innerHeight/2;
+
+// FPS tracking for the quality readout
+let fpsFrames = 0, fpsLastCheck = performance.now(), fps = 0;
+
+// Hand skeleton connections (MediaPipe hand topology)
+const CONNECTIONS = [
+  [0,1],[1,2],[2,3],[3,4],
+  [0,5],[5,6],[6,7],[7,8],
+  [5,9],[9,10],[10,11],[11,12],
+  [9,13],[13,14],[14,15],[15,16],
+  [13,17],[17,18],[18,19],[19,20],
+  [0,17]
+];
+
+function resizeCanvas(){
+  skeletonCanvas.width = window.innerWidth;
+  skeletonCanvas.height = window.innerHeight;
+}
+window.addEventListener("resize", resizeCanvas);
+resizeCanvas();
+
+function drawSkeleton(lm){
+  skCtx.clearRect(0,0,skeletonCanvas.width, skeletonCanvas.height);
+  const w = skeletonCanvas.width, h = skeletonCanvas.height;
+
+  skCtx.lineWidth = 2.5;
+  skCtx.strokeStyle = "rgba(124,224,255,0.65)";
+  skCtx.beginPath();
+  CONNECTIONS.forEach(([a,b])=>{
+    skCtx.moveTo(lm[a].x*w, lm[a].y*h);
+    skCtx.lineTo(lm[b].x*w, lm[b].y*h);
+  });
+  skCtx.stroke();
+
+  lm.forEach((p,i)=>{
+    skCtx.beginPath();
+    skCtx.arc(p.x*w, p.y*h, i===4||i===8 ? 6 : 3.5, 0, Math.PI*2);
+    skCtx.fillStyle = (i===4||i===8) ? "#B48CFF" : "rgba(243,248,255,0.85)";
+    skCtx.fill();
+  });
+}
+
+async function createLandmarker(vision, delegate){
+  return HandLandmarker.createFromOptions(vision, {
+    baseOptions: {
+      modelAssetPath: "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task",
+      delegate
+    },
+    runningMode: "VIDEO",
+    numHands: 1,
+    minHandDetectionConfidence: 0.5,
+    minHandPresenceConfidence: 0.5,
+    minTrackingConfidence: 0.5
+  });
+}
+
+async function setup(){
+  try{
+    loadingText.textContent = "Loading hand-tracking model…";
+    const vision = await FilesetResolver.forVisionTasks(
+      "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm"
+    );
+    try{
+      handLandmarker = await createLandmarker(vision, "GPU");
+    }catch(gpuErr){
+      console.warn("GPU delegate failed, falling back to CPU", gpuErr);
+      handLandmarker = await createLandmarker(vision, "CPU");
+    }
+
+    loadingText.textContent = "Requesting camera access…";
+    const stream = await navigator.mediaDevices.getUserMedia({
+      video: { width: 1280, height: 960, facingMode: "user" },
+      audio: false
+    });
+    video.srcObject = stream;
+    await new Promise(res => video.onloadedmetadata = res);
+    video.play();
+
+    loading.style.display = "none";
+    statusEl.classList.add("live");
+    statusText.textContent = "Hand tracking live";
+    cursor.style.display = "block";
+    requestAnimationFrame(loop);
+  }catch(err){
+    console.error(err);
+    loadingText.textContent = "Couldn't start camera or model.";
+    const p = document.createElement("p");
+    p.className = "err";
+    p.textContent = (err && err.message) ? err.message :
+      "Camera access was blocked, or the model failed to load. Make sure you're opening this over http://localhost or https:// (not file://), and that camera permission is allowed.";
+    loading.appendChild(p);
+  }
+}
+
+function dist2D(a,b){
+  return Math.hypot(a.x-b.x, a.y-b.y);
+}
+
+function loop(){
+  const now = performance.now();
+  if (handLandmarker && video.currentTime !== lastVideoTime){
+    lastVideoTime = video.currentTime;
+    const result = handLandmarker.detectForVideo(video, now);
+
+    fpsFrames++;
+    if (now - fpsLastCheck > 500){
+      fps = Math.round((fpsFrames*1000)/(now-fpsLastCheck));
+      fpsFrames = 0; fpsLastCheck = now;
+    }
+
+    if (result.landmarks && result.landmarks.length > 0){
+      const lm = result.landmarks[0];
+      const score = result.handednesses?.[0]?.[0]?.score ?? 1;
+      drawSkeleton(lm);
+
+      const indexTip = lm[8];
+      const thumbTip = lm[4];
+      const wrist = lm[0];
+      const indexMcp = lm[5];
+      // 2D hand-size reference (x,y only — the model's z is noisy and scales
+      // inconsistently, which was the main cause of unreliable pinch detection)
+      const handScale = dist2D(wrist, indexMcp) || 0.1;
+
+      // mirror X because video is mirrored visually
+      const rawX = (1 - indexTip.x) * window.innerWidth;
+      const rawY = indexTip.y * window.innerHeight;
+      smoothX = filterX.filter(rawX, now);
+      smoothY = filterY.filter(rawY, now);
+
+      cursor.style.left = smoothX + "px";
+      cursor.style.top = smoothY + "px";
+
+      // Smooth the raw pinch distance itself (EMA) before thresholding —
+      // this removes the frame-to-frame flicker that was causing missed
+      // and double presses.
+      const rawPinchDist = dist2D(indexTip, thumbTip) / handScale;
+      smoothedPinchDist += (rawPinchDist - smoothedPinchDist) * 0.65;
+
+      const wasPinching = pinching;
+      if (!pinching && smoothedPinchDist < pinchOnThresh) pinching = true;
+      else if (pinching && smoothedPinchDist > pinchOffThresh) pinching = false;
+
+      cursor.classList.toggle("pinch", pinching);
+
+      // Update the live pinch gauge
+      const pct = Math.max(0, Math.min(100, (smoothedPinchDist/0.35)*100));
+      pinchFill.style.width = pct + "%";
+      pinchState.textContent = pinching ? "pinched" : "open";
+
+      // hit-test keys under cursor
+      const el = document.elementFromPoint(smoothX, smoothY);
+      const keyEl = el ? el.closest(".key") : null;
+
+      if (hoveredKey && hoveredKey !== keyEl) hoveredKey.classList.remove("hover");
+      if (keyEl){ keyEl.classList.add("hover"); }
+      hoveredKey = keyEl;
+
+      if (pinching && !wasPinching && keyEl){
+        keyEl.classList.add("pressed");
+        cursor.classList.remove("fire"); void cursor.offsetWidth; cursor.classList.add("fire");
+        pressKey(keyEl.dataset.key);
+        setTimeout(()=>keyEl.classList.remove("pressed"), 160);
+      }
+
+      qualityText.textContent = `Confidence ${Math.round(score*100)}% · ${fps} fps`;
+    } else {
+      skCtx.clearRect(0,0,skeletonCanvas.width, skeletonCanvas.height);
+      if (hoveredKey){ hoveredKey.classList.remove("hover"); hoveredKey = null; }
+      pinchState.textContent = "no hand";
+      qualityText.textContent = `No hand detected · ${fps} fps`;
+    }
+  }
+  requestAnimationFrame(loop);
+}
+
+document.getElementById("calBtn").onclick = () => {
+  smoothX = window.innerWidth/2;
+  smoothY = window.innerHeight/2;
+};
+
+renderText();
+setup();
+</script>
+
+
+<script src="./hand_keyboard_files/vision_wasm_internal.js.download" crossorigin="anonymous"></script></body></html>
